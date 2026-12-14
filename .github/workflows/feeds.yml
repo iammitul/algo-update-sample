@@ -36,6 +36,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STORE_URL: ${{ vars.STORE_URL }}
+          RELAY_URL: ${{ secrets.RELAY_URL }}
         run: python3 tools/build_feeds.py tools/sources.json prev out
       - name: Build dated events
         run: python3 tools/build_updates.py tools/updates_seed.json prev out || cp prev/updates.json out/ 2>/dev/null || true

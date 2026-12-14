@@ -43,7 +43,7 @@ SUMMARY_LEN = 280
 GH_CALLS = 450          # GitHub API budget per run (the Actions token allows 1,000 an hour)
 REPO_MIN_STARS = 10
 STATE_VERSION = 2       # bump to rebuild repo history from scratch
-RULES_VERSION = 4       # bump when News/Products filters change, so kept items are sorted again
+RULES_VERSION = 5       # bump when News/Products filters change, so kept items are sorted again
 
 # Official and vendor blogs mix product news with guides, studies and events. Products keeps posts that are
 # tagged as products or announce something; News gets the rest.
@@ -95,8 +95,21 @@ SEO_WORDS = (r"seo|search engines?|google search|search console|serps?|rankings?
              r"googlebot|bingbot|gptbot|backlinks?|link building|keywords?|organic|zero-click|local seo|"
              r"google business profiles?|e-e-a-t|sitemaps?|robots\.txt|canonical\w*|google discover|"
              r"ai search|search visibility|ai visibility|citations?|perplexity|bing|rank track\w*|"
-             r"core web vitals|page experience|helpful content|search traffic|click-through|ctr")
+             r"core web vitals|page experience|helpful content|search traffic|click-through|ctr|"
+             r"search results?|search features?|search quality|quality raters?|rater guidelines|manual actions?|"
+             r"penalt\w+|spam\w*|ranking factors?|business hub|business profiles?|merchant center|product feeds?|"
+             r"llms?|answer engines?|ai answers?|ai citations?|agentic commerce|ucp|search live|google lens|"
+             r"webmasters?|publishers?|referral traffic|ai referrals?|organic traffic|impressions|clicks|"
+             r"brand mentions?|visibility|discover feed|serp features?|aio|geo|chatgpt search|searchgpt|"
+             r"query fan-?out|grounding|ai crawlers?|ai bots?|bot traffic|content signals?")
 SEO_RE = re.compile(r"\b(" + SEO_WORDS + r")\b", re.I)
+# Posts that mention search but are not about SEO, AEO or GEO: holiday fluff, consumer features, PPC only.
+OFFTOPIC_RE = re.compile(
+    r"\b(doodles?|fireworks|party poppers|easter eggs?|halloween|christmas|thanksgiving|new years?|"
+    r"gift guides?|google tv|movies|tv shows|year in search|trending searches|nano banana|image model|"
+    r"live translate|recipes?|merchandise|smart bidding|performance max|pmax|google ads api|"
+    r"bidding strateg\w*|ad copy|ppc prompts?|vlog|office tour|swag|jobs in search marketing|"
+    r"we'?re hiring|job openings?)\b", re.I)
 # A bare package release such as "sqlite-utils 4.2.2" or "datasette-charts-pie 0.1a0".
 RELEASE_NOTE_RE = re.compile(r"^[\w.-]+ v?\d+(?:\.\d+)+[\w.-]*$")
 SEO_TOPICS = {"seo", "seo-tools", "seo-audit", "technical-seo", "programmatic-seo", "ai-seo", "aeo",
@@ -134,7 +147,15 @@ def log(*a):
     print(*a, flush=True)
 
 
+RELAY = os.environ.get("RELAY_URL", "").rstrip("/")
+
+
 def get(url, accept="*/*", headers=None):
+    """A url that starts with "relay:" goes through the relay when RELAY_URL is set."""
+    if url.startswith("relay:"):
+        if not RELAY:
+            raise RuntimeError("no relay set")
+        url = RELAY + "/?u=" + urllib.parse.quote(url[6:], safe="")
     h = {"User-Agent": UA, "Accept": accept}
     h.update(headers or {})
     with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30) as r:
@@ -230,6 +251,7 @@ OG_KEEP_DAYS = 30
 
 # Sites that refuse every automated read; asking them each hour only wastes time.
 NO_PREVIEW_HOSTS = ("producthunt.com",)
+RELAY_HOSTS = ("lilyraynyc.substack.com",)
 
 
 DESC_RE = [re.compile(p, re.I) for p in (
@@ -250,6 +272,8 @@ def page_meta(url):
     host = urllib.parse.urlsplit(url).netloc.lower()
     if any(host == h or host.endswith("." + h) for h in NO_PREVIEW_HOSTS):
         return "", ""
+    if RELAY and host in RELAY_HOSTS:
+        url = RELAY + "/?u=" + urllib.parse.quote(url, safe="")
     req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,*/*;q=0.5",
                                                "Accept-Language": "en"})
     with urllib.request.urlopen(req, timeout=12) as r:
@@ -436,8 +460,9 @@ def pick_items(tab, sources, prev_seen):
 def passes(src, title, summary, tags=None):
     """The per-source rules. tags is None for cards kept from earlier runs (their categories were checked then)."""
     blob = f"{title} {summary or ''}"
-    if src.get("filter") == "seo" and not SEO_RE.search(blob):
-        return False
+    if src.get("topic") != "none":
+        if not SEO_RE.search(blob) or OFFTOPIC_RE.search(title):
+            return False
     if src.get("require") and not re.search(r"\b(?:" + src["require"] + r")\b", blob, re.I):
         return False
     if src.get("skip_title") and re.search(src["skip_title"], title, re.I):
