@@ -43,7 +43,7 @@ SUMMARY_LEN = 280
 GH_CALLS = 450          # GitHub API budget per run (the Actions token allows 1,000 an hour)
 REPO_MIN_STARS = 10
 STATE_VERSION = 2       # bump to rebuild repo history from scratch
-RULES_VERSION = 3       # bump when News/Products filters change, so kept items are sorted again
+RULES_VERSION = 4       # bump when News/Products filters change, so kept items are sorted again
 
 # Official and vendor blogs mix product news with guides, studies and events. Products keeps posts that are
 # tagged as products or announce something; News gets the rest.
