@@ -1,0 +1,838 @@
+"""Builds the sample news, products, repos and signals lists.
+
+Usage: python3 tools/build_feeds.py tools/sources.json <previous output dir> <output dir>
+
+Each run merges what the sources publish now with the previous output, so items
+stay available for a few days after they drop out of a source's own feed.
+Only titles, a short trimmed summary and links are kept. The full article stays
+on the publisher's site.
+"""
+import sys, os, json, re, time, html, hashlib, calendar, urllib.request, urllib.parse
+import concurrent.futures as cf
+import feedparser
+
+SOURCES, PREV, OUT = sys.argv[1:4]
+NOW = int(time.time())
+DAY = 86400
+UA = "Mozilla/5.0 (compatible; feed-fetcher/1.0)"
+BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+TOKEN = os.environ.get("GH_TOKEN", "")
+KEEP_DAYS = {"news": 5, "products": 15, "repos": 15, "signals": 30}
+# Official blogs and analysts post rarely, so they keep a longer window (and a few posts each) instead of vanishing after a week.
+LAB_DAYS, LAB_MAX = 15, 6
+LAB_MIN, LAB_FLOOR_DAYS = 2, 60   # a quiet lab still shows its latest 2 posts from the last 60 days
+LATE_SECS = 3 * 3600             # a card that reaches us later than this sits at its publish time
+PER_DAY = 3                       # cards a day per source by default ("Normal"); a source can set perDay
+MAX_PER_DAY = 10                  # the most any reader can choose ("More"); kept in the .v2 files
+HN_WINDOW = 4 * 3600              # Hacker News: rank by points gained over this window
+# Big names and topics, used to order a busy source's cards within a day.
+BIG_RE = re.compile(r"\b(google|core update|spam update|algorithm|ranking|ai overviews?|ai mode|search console|"
+                    r"chatgpt|openai|perplexity|gemini|bing|copilot|claude|study|data|traffic|clicks?|ctr|"
+                    r"citations?|visibility|discover|helpful content|e-e-a-t|schema|structured data|"
+                    r"llms\.txt|crawl\w*|index\w*|lawsuit|antitrust|court|launch\w*|releas\w*|new)\b", re.I)
+STATE = {}                        # set by main(); per-run memory such as Hacker News points
+
+
+LAB_GROUPS = {"Search engines", "Analysts", "Local SEO", "Podcasts and video", "AI search", "SEO tools", "Open source"}
+
+
+def is_lab(src):
+    return src.get("group") in LAB_GROUPS
+CAP = {"news": 600, "products": 400, "repos": 300, "signals": 200}
+SUMMARY_LEN = 280
+GH_CALLS = 450          # GitHub API budget per run (the Actions token allows 1,000 an hour)
+REPO_MIN_STARS = 10
+STATE_VERSION = 2       # bump to rebuild repo history from scratch
+RULES_VERSION = 3       # bump when News/Products filters change, so kept items are sorted again
+
+# Official and vendor blogs mix product news with guides, studies and events. Products keeps posts that are
+# tagged as products or announce something; News gets the rest.
+# Clear launches always count as product updates.
+STRONG_LAUNCH_RE = re.compile(
+    r"\b(introduc\w*|launch\w*|now available|available (?:now|today|in|on|to|for)|rolling out|rolls out|"
+    r"general availability|unveil\w*|debut\w*|is here|are here|coming to|arrives?|now in beta|is now|are now|"
+    r"can now|now (?:lets|supports?|works|has|with))\b"
+    # Feature posts often start with an instruction: "Turn artifacts into apps".
+    r"|^(turn|create|make|connect|share|say hello to|bring)\b", re.I)
+# Company news (money, deals, people, policy) goes to News even when it "announces" something.
+COMPANY_RE = re.compile(
+    r"\b(ipo|initial public offering|funding|raises|series [a-f]|acquires|acquisition|appoints|hires|earnings|"
+    r"lawsuit|testimony|letter|policy|board|valuation)\b", re.I)
+# Stories, guides, interviews and customer case studies go to News.
+STORY_RE = re.compile(
+    r"(^(how|why|what|when|where|who|inside|behind|lessons|a look)\b)|\b(helps?|uses?|used|using|partners? with|"
+    r"customers?|case study|guide|interview|podcast|webinar|on ai\b|explains?|ways to|tips|story|stories|"
+    r"perspective|reflections?|q&a)\b", re.I)
+WEAK_LAUNCH_RE = re.compile(
+    r"\b(releas\w*|announc\w*|new|update[sd]?|ships?|shipping|brings?|adds?|gets|expand\w*|beta|preview|"
+    r"pricing|upgrade\w*|features?|try|meet|search console|api|reports?|reporting|tools?|dashboard|plugin|"
+    r"extension|integration|mcp|version \d[\w.]*|v\d+(?:\.\d+)*)\b", re.I)
+PRODUCT_TAGS = {"product", "products", "product updates", "release notes", "gemini app", "gemini models", "gemini",
+                "developer tools", "google labs", "chatgpt", "codex", "api", "claude", "announcements",
+                "copilot", "github copilot", "changelog", "search", "android", "chrome", "maps", "google workspace",
+                "pixel", "workspace", "product blog", "releases", "software releases and updates",
+                "screaming frog seo spider", "search console", "product news", "bing webmaster tools", "indexnow"}
+NOT_PRODUCT_TAGS = {"science", "research", "webinars", "startup", "guides", "demos", "engineering",
+                    "global affairs", "safety", "ai adoption", "openai on openai", "publication",
+                    "intelligence age", "arts & culture", "policy", "learning", "education", "customer stories",
+                    "company announcements (deprecated)", "events", "search central live", "general seo",
+                "general marketing", "case studies"}
+
+
+def is_product(title, tags):
+    tags = {t.lower().strip() for t in tags}
+    if COMPANY_RE.search(title):
+        return False
+    if STRONG_LAUNCH_RE.search(title):
+        return True
+    if STORY_RE.search(title) or tags & NOT_PRODUCT_TAGS:
+        return False
+    return bool(WEAK_LAUNCH_RE.search(title) or tags & PRODUCT_TAGS)
+
+SEO_WORDS = (r"seo|search engines?|google search|search console|serps?|rankings?|core update|spam update|"
+             r"algorithm\w*|ai overviews?|ai mode|aeo|answer engines?|generative engine\w*|llms\.txt|"
+             r"schema(?:\.org)?|structured data|rich results?|featured snippets?|index(?:ing|ed|now)|crawl\w*|"
+             r"googlebot|bingbot|gptbot|backlinks?|link building|keywords?|organic|zero-click|local seo|"
+             r"google business profiles?|e-e-a-t|sitemaps?|robots\.txt|canonical\w*|google discover|"
+             r"ai search|search visibility|ai visibility|citations?|perplexity|bing|rank track\w*|"
+             r"core web vitals|page experience|helpful content|search traffic|click-through|ctr")
+SEO_RE = re.compile(r"\b(" + SEO_WORDS + r")\b", re.I)
+# A bare package release such as "sqlite-utils 4.2.2" or "datasette-charts-pie 0.1a0".
+RELEASE_NOTE_RE = re.compile(r"^[\w.-]+ v?\d+(?:\.\d+)+[\w.-]*$")
+SEO_TOPICS = {"seo", "seo-tools", "seo-audit", "technical-seo", "programmatic-seo", "ai-seo", "aeo",
+              "answer-engine-optimization", "generative-engine-optimization", "geo-optimization", "llms-txt",
+              "llmstxt", "ai-visibility", "schema-org", "structured-data", "json-ld", "serp", "serp-api",
+              "google-search-console", "rank-tracker", "indexnow", "sitemap", "robots-txt", "lighthouse",
+              "core-web-vitals", "keyword-research", "backlinks"}
+# A repo counts only when its own name or description is about search, never on topics alone:
+# topic lists are often stuffed with popular tags.
+SEO_REPO_RE = re.compile(
+    r"\b(seo|search engines?|serps?|search console|gsc|structured data|schema\.org|json-ld|llms\.txt|llms-txt|"
+    r"sitemaps?|robots\.txt|generative engine\w*|answer engine\w*|aeo|ai visibility|ai search|llm visibility|"
+    r"rank(?:ing)? track\w*|keyword research|backlinks?|indexnow|lighthouse|core web vitals|meta tags|"
+    r"google search|bing webmaster|search visibility|ai citations?|programmatic seo|search rankings?|"
+    r"gmb|google business profiles?|local seo)\b"
+    r"|\bgeo\b(?=.{0,40}\b(?:ai|llm|search|seo|chatgpt|aeo|visibility)\b)"
+    r"|\b(?:ai|llm|search|seo|chatgpt|aeo)\b.{0,40}\bgeo\b", re.I)
+SPAM_RE = re.compile(r"usdt|crypto|casino|betting|gambl|\bvcc\b|virtual card|uid checker|free ?fire|\bapk\b|mod menu|"
+                     r"cheats?\b|porn|nsfw|\bloan|airdrop|billing guide|followers|likes bot|telegram bot", re.I)
+
+TAG = re.compile(r"<[^>]+>")
+JUNK = re.compile(r"\s*(Discussion\s*\|\s*Link|The post .{0,200} appeared first on .{0,80}\.?|Read more|Continue reading.*)\s*$", re.I)
+IMG = re.compile(r"<img[^>]+src=[\"'](https?://[^\"']+)[\"']", re.I)
+GH = re.compile(r"https?://(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})")
+GH_RESERVED = {"features", "topics", "sponsors", "marketplace", "apps", "settings", "login", "about",
+               "pricing", "enterprise", "collections", "trending", "orgs", "users", "blog", "site",
+               "security", "customer-stories", "readme", "events", "explore", "notifications",
+               "new", "organizations", "contact", "resources", "solutions", "team", "github-copilot",
+               "copilot", "codespaces", "advisories", "search", "pulls", "issues", "join", "signup"}
+
+report = []
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def get(url, accept="*/*", headers=None):
+    h = {"User-Agent": UA, "Accept": accept}
+    h.update(headers or {})
+    with urllib.request.urlopen(urllib.request.Request(url, headers=h), timeout=30) as r:
+        return r.read()
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def save(name, data):
+    with open(os.path.join(OUT, name), "w") as f:
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def text(s):
+    s = re.sub(r"(?is)<(script|style)[^>]*>.*?</\1>", " ", s or "")
+    s = TAG.sub(" ", s)
+    return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+
+def trim(s, n=SUMMARY_LEN):
+    if len(s) <= n:
+        return s
+    return s[:n].rsplit(" ", 1)[0].rstrip(",;:-(") + "…"
+
+
+def canon(u):
+    p = urllib.parse.urlsplit(u.strip())
+    q = [(k, v) for k, v in urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+         if not k.lower().startswith(("utm_", "ref", "fbclid", "gclid", "mc_", "source"))]
+    return urllib.parse.urlunsplit(((p.scheme or "https").lower(), p.netloc.lower(), p.path,
+                                    urllib.parse.urlencode(q), ""))
+
+
+def title_key(title):
+    t = (title or "").lower().translate(str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'}))
+    return re.sub(r"[^a-z0-9]+", " ", t).strip()
+
+
+def item_id(url):
+    return hashlib.sha1(canon(url).encode()).hexdigest()[:16]
+
+
+def when(e):
+    for k in ("published_parsed", "updated_parsed", "created_parsed"):
+        t = e.get(k)
+        if t:
+            return min(calendar.timegm(t), NOW)
+    return None
+
+
+def good_image(u):
+    if not u or not u.startswith("http"):
+        return False
+    low = u.lower()
+    return not any(x in low for x in ("pixel", "1x1", "feedburner", "gravatar", "emoji", ".svg"))
+
+
+def image(e):
+    for k in ("media_content", "media_thumbnail"):
+        for m in e.get(k) or []:
+            u = m.get("url")
+            if good_image(u) and m.get("medium") in (None, "image"):
+                return u
+    for l in e.get("links") or []:
+        if l.get("rel") == "enclosure" and (l.get("type") or "").startswith("image") and good_image(l.get("href")):
+            return l.get("href")
+    for blob in [e.get("summary") or ""] + [c.get("value") or "" for c in e.get("content") or []]:
+        m = IMG.search(blob)
+        if m and good_image(m.group(1)):
+            return m.group(1)
+    return None
+
+
+# ---------------------------------------------------------------- preview images
+
+OG_RE = [re.compile(p, re.I) for p in (
+    r'<meta[^>]+(?:property|name)=["\']og:image(?::secure_url|:url)?["\'][^>]*content=["\']([^"\']+)',
+    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\']og:image(?::secure_url|:url)?["\']',
+    r'<meta[^>]+(?:property|name)=["\']twitter:image(?::src)?["\'][^>]*content=["\']([^"\']+)',
+    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\']twitter:image(?::src)?["\']',
+    r'<link[^>]+rel=["\']image_src["\'][^>]*href=["\']([^"\']+)',
+)]
+OG_TRIES = 3            # a page that failed to load is tried again on the next runs, then given up
+OG_PER_RUN = 500        # at most this many pages are read per run; the rest wait for the next hour
+OG_KEEP_DAYS = 30
+
+
+# Sites that refuse every automated read; asking them each hour only wastes time.
+NO_PREVIEW_HOSTS = ("producthunt.com",)
+
+
+DESC_RE = [re.compile(p, re.I) for p in (
+    r'<meta[^>]+(?:property|name)=["\']og:description["\'][^>]*content=["\']([^"\']+)',
+    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\']og:description["\']',
+    r'<meta[^>]+name=["\']description["\'][^>]*content=["\']([^"\']+)',
+    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*name=["\']description["\']',
+)]
+
+
+def page_image(url):
+    return page_meta(url)[0]
+
+
+def page_meta(url):
+    """The preview image and description a page gives to link previews (og:image, og:description).
+    Either is "" when the page has none. Raises on a network error so the page can be tried again."""
+    host = urllib.parse.urlsplit(url).netloc.lower()
+    if any(host == h or host.endswith("." + h) for h in NO_PREVIEW_HOSTS):
+        return "", ""
+    req = urllib.request.Request(url, headers={"User-Agent": BROWSER_UA, "Accept": "text/html,*/*;q=0.5",
+                                               "Accept-Language": "en"})
+    with urllib.request.urlopen(req, timeout=12) as r:
+        if "html" not in (r.headers.get("Content-Type") or "html").lower():
+            return "", ""      # a PDF or a file: nothing to show
+        head = r.read(400_000).decode("utf-8", "replace")
+        base = r.geturl()
+    head = head.split("</head>", 1)[0] if "</head>" in head else head
+    image = ""
+    for rx in OG_RE:
+        m = rx.search(head)
+        if m:
+            u = urllib.parse.urljoin(base, html.unescape(m.group(1).strip()))
+            if u.startswith("http://"):
+                u = "https://" + u[7:]
+            if good_image(u):
+                image = u
+                break
+    desc = ""
+    for rx in DESC_RE:
+        m = rx.search(head)
+        if m:
+            desc = text(m.group(1))
+            break
+    return image, desc
+
+
+def add_previews(items, sources):
+    """Gives cards without a picture the page's own preview image, and cards from sources whose
+    feed summary is junk (an image's alt text, a category name) the page's own description.
+    Each page is read once."""
+    cache = STATE.setdefault("og", {})
+    page_desc = {s["id"] for s in sources if s.get("page_summary")}
+
+    def wanted(i):
+        c = cache.get(i["id"])
+        if c is not None and c.get("u") is None and c.get("n", 0) >= OG_TRIES:
+            return False
+        if c is None or c.get("u") is None:
+            return not i.get("image") or i["src"] in page_desc
+        return i["src"] in page_desc and "d" not in c
+
+    todo = [i for i in items if i.get("url") and wanted(i)][:OG_PER_RUN]
+
+    errors = []
+
+    def one(it):
+        try:
+            u, d = page_meta(it["url"])
+            return it, u, d, None
+        except Exception as e:
+            err = f"{type(e).__name__}: {str(e)[:80]}"
+            if len(errors) < 6:
+                errors.append(f"{urllib.parse.urlsplit(it['url']).netloc} {err}")
+            return it, None, None, err
+
+    found = failed = 0
+    if todo:
+        with cf.ThreadPoolExecutor(16) as pool:
+            for it, u, d, err in pool.map(one, todo):
+                c = cache.get(it["id"], {})
+                if err:
+                    cache[it["id"]] = {"u": None, "n": c.get("n", 0) + 1, "t": NOW}
+                    failed += 1
+                else:
+                    cache[it["id"]] = {"u": c.get("u") or u, "d": d, "t": NOW}
+                    found += bool(u)
+    for it in items:
+        c = cache.get(it["id"]) or {}
+        if not it.get("image") and c.get("u"):
+            it["image"] = c["u"]
+        if it["src"] in page_desc and "d" in c:
+            d = c["d"]
+            # The page's own description replaces the feed's; none is better than alt text.
+            it["summary"] = "" if not d or d.lower().rstrip("…. ").strip() in it["title"].lower() else trim(JUNK.sub("", d))
+        it.pop("_page", None)
+    for e in errors:
+        log("  preview error:", e)
+    STATE.setdefault("og_stats", []).append({"read": len(todo), "found": found, "failed": failed})
+    log(f"preview images: read {len(todo)} pages, found {found}, failed {failed}")
+
+
+def prune_previews():
+    cache = STATE.get("og", {})
+    for k in [k for k, v in cache.items() if v.get("t", 0) < NOW - OG_KEEP_DAYS * DAY]:
+        del cache[k]
+    STATE.pop("og_stats", None)
+
+
+# ---------------------------------------------------------------- fetching
+
+JSON_KINDS = ("gh_search",)
+SEARCH_META = {}          # repo metadata that came with a search result, so it needs no lookup
+
+
+def gh_headers():
+    h = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+    if TOKEN:
+        h["Authorization"] = f"Bearer {TOKEN}"
+    return h
+
+
+def repo_meta(d):
+    return {
+        "full": d["full_name"], "desc": d.get("description") or "", "stars": d.get("stargazers_count", 0),
+        "lang": d.get("language"), "topics": d.get("topics") or [], "url": d["html_url"],
+        "home": d.get("homepage") or None, "fork": d.get("fork", False), "archived": d.get("archived", False),
+        "created": calendar.timegm(time.strptime(d["created_at"], "%Y-%m-%dT%H:%M:%SZ")),
+        "license": (d.get("license") or {}).get("spdx_id"),
+        "avatar": (d.get("owner") or {}).get("avatar_url"),
+    }
+
+
+def gh_search(queries):
+    """Runs each search query; {dN} in a query is the date N days ago. Returns raw repo objects."""
+    found, err = {}, None
+    for q in queries:
+        q = re.sub(r"\{d(\d+)\}", lambda m: time.strftime("%Y-%m-%d", time.gmtime(NOW - int(m.group(1)) * DAY)), q)
+        url = "https://api.github.com/search/repositories?" + urllib.parse.urlencode(
+            {"q": q, "sort": "stars", "order": "desc", "per_page": 30})
+        try:
+            for d in json.loads(get(url, headers=gh_headers())).get("items", []):
+                found.setdefault(d["full_name"].lower(), d)
+        except Exception as ex:
+            err = f"{type(ex).__name__}: {ex}"[:160]
+            if "403" in str(ex) or "429" in str(ex):
+                break
+        time.sleep(2.2)       # the search API allows 30 calls a minute
+    return list(found.values()), err
+
+
+def fetch_source(src):
+    """Returns (entries, used_url, error). Entries are feedparser entries or dicts for APIs."""
+    if src.get("kind") == "picks":
+        return [], None, None
+    if src.get("kind") == "gh_search":
+        rows, err = gh_search(src["url"])
+        return rows, "api.github.com/search", (err if not rows else None)
+    urls = src["url"] if isinstance(src["url"], list) else [src["url"]]
+    err = None
+    attempts = [(u, ua) for u in urls for ua in (None, BROWSER_UA)]
+    for u, ua in attempts:
+        try:
+            raw = get(u, accept="application/json" if src.get("kind") in JSON_KINDS
+                      else "application/rss+xml, application/atom+xml, application/xml, text/xml, */*",
+                      headers={"User-Agent": ua} if ua else None)
+            if src.get("kind") in JSON_KINDS:
+                return json.loads(raw), u, None
+            parsed = feedparser.parse(raw)
+            if not parsed.entries:
+                err = "no entries" + (f" ({parsed.bozo_exception})" if parsed.bozo else "")
+                continue
+            return parsed.entries, u, None
+        except Exception as ex:
+            err = f"{type(ex).__name__}: {ex}"[:160]
+    return [], None, err
+
+
+# ---------------------------------------------------------------- manual entries
+
+PICKS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "picks.json")
+PICK_DAYS = 15
+
+
+def pick_items(tab, sources, prev_seen):
+    """Cards for manual entries. They skip every filter, window and daily cap."""
+    src = next((s for s in sources if s.get("kind") == "picks"), None)
+    if not src:
+        return []
+    out = []
+    for p in load(PICKS_FILE, []):
+        if p.get("tab") != tab or NOW - p.get("added", 0) > PICK_DAYS * DAY:
+            continue
+        pid = item_id(p["url"])
+        it = {"id": pid, "src": src["id"], "title": p["title"], "summary": p.get("summary"),
+              "url": p["url"], "image": p.get("image"), "ts": p["added"],
+              "seen": prev_seen.get(pid) or p["added"]}
+        out.append({k: v for k, v in it.items() if v not in (None, "", [])})
+    return out
+
+
+# ---------------------------------------------------------------- news and products
+
+def passes(src, title, summary, tags=None):
+    """The per-source rules. tags is None for cards kept from earlier runs (their categories were checked then)."""
+    blob = f"{title} {summary or ''}"
+    if src.get("filter") == "seo" and not SEO_RE.search(blob):
+        return False
+    if src.get("require") and not re.search(src["require"], blob, re.I):
+        return False
+    if src.get("skip_title") and re.search(src["skip_title"], title, re.I):
+        return False
+    if src.get("skip_releases") and RELEASE_NOTE_RE.match(title):
+        return False
+    if tags is not None:
+        low = {t.lower().strip() for t in tags}
+        if src.get("category") and not low & {c.lower() for c in src["category"]}:
+            return False
+        if src.get("skip_category") and low & {c.lower() for c in src["skip_category"]}:
+            return False
+        if src.get("filter") in ("product", "notproduct") and is_product(title, tags) != (src["filter"] == "product"):
+            return False
+    return True
+
+
+def items_from(src, entries):
+    out = []
+    for e in entries[:src.get("max", 40)]:
+        link, title = e.get("link"), text(e.get("title"))
+        if not link or not title:
+            continue
+        raw_summary = text(e.get("summary") or "")
+        points = None
+        if src.get("rank") == "hn":
+            m = re.search(r"Points:\s*(\d+)", raw_summary)
+            points = int(m.group(1)) if m else None
+        summary = "" if src.get("nosummary") else trim(JUNK.sub("", raw_summary))
+        if summary and summary.lower().rstrip("…").strip() in title.lower():
+            summary = ""
+        tags = [t.get("term") or "" for t in e.get("tags") or []]
+        if not passes(src, title, summary, tags):
+            continue
+        it = {"id": item_id(link), "src": src["id"], "title": title, "summary": summary,
+              "url": link, "image": image(e), "ts": when(e)}
+        if points is not None:
+            it["pts"] = points
+        out.append(it)
+    return out
+
+
+def hn_score(it):
+    """Points gained over the last HN_WINDOW, plus a little of the total so a big story that
+    has slowed down still counts. Keeps a short points history in STATE between runs."""
+    pts = it.get("pts")
+    if pts is None:
+        return 0.0
+    hist = STATE.setdefault("hn", {}).setdefault(it["id"], [])
+    if not hist or hist[-1][1] != pts:
+        hist.append([NOW, pts])
+    del hist[:-48]
+    age = NOW - (it["ts"] or NOW)
+    if age <= HN_WINDOW:
+        gained = pts                      # a young post earned all of it recently
+    else:
+        before = [p for t, p in hist if t <= NOW - HN_WINDOW]
+        if before:
+            gained = pts - before[-1]
+        else:                             # no reading that old: estimate from its average pace
+            gained = pts * HN_WINDOW / max(age, HN_WINDOW)
+    return gained + 0.1 * pts
+
+
+def relevance(it):
+    return len(set(m.lower() for m in BIG_RE.findall(f"{it['title']} {it.get('summary') or ''}")))
+
+
+def day_ranks(items, by_id, prev_dr):
+    """Gives each card its rank within its source's day ("dr"), keeping ranks already given:
+    a card readers have seen keeps its place, and newcomers fill the next free ranks in order
+    of the source's signal (HN points gained, relevance, or arrival). Drops ranks past MAX_PER_DAY."""
+    groups = {}
+    for it in items:
+        day = time.strftime("%Y-%m-%d", time.gmtime(it["ts"]))
+        groups.setdefault((it["src"], day), []).append(it)
+    out = []
+    for (sid, _), group in groups.items():
+        kind = (by_id.get(sid) or {}).get("rank")
+        if kind == "hn":
+            key = lambda i: -hn_score(i)
+        elif kind == "relevance":
+            key = lambda i: (-relevance(i), -(i["ts"] or 0))
+        else:
+            key = lambda i: (i.get("seen") or i["ts"] or 0, i["ts"] or 0)
+        taken = set()
+        for it in group:
+            r = prev_dr.get(it["id"])
+            if r and r not in taken:
+                it["dr"] = r
+                taken.add(r)
+            else:
+                it.pop("dr", None)
+        free = (r for r in range(1, 1000) if r not in taken)
+        for it in sorted((i for i in group if "dr" not in i), key=key):
+            it["dr"] = next(free)
+        for it in group:
+            if it["dr"] <= MAX_PER_DAY:
+                it.pop("pts", None)
+                out.append(it)
+    return sorted(out, key=lambda i: i["ts"], reverse=True)
+
+
+def build_tab(tab, sources, fetched):
+    prev_file = load(os.path.join(PREV, f"{tab}.v2.json"), None) or load(os.path.join(PREV, f"{tab}.json"), {})
+    # When the sorting rules change, rebuild from the sources instead of keeping old items,
+    # but remember when each item was first seen so nothing looks new again.
+    seen_before = {}
+    for other in ("news", "products", "signals"):
+        for i in (load(os.path.join(PREV, f"{other}.v2.json"), None) or load(os.path.join(PREV, f"{other}.json"), {})).get("items", []):
+            seen_before.setdefault(i["id"], i.get("seen"))
+    prev = {i["id"]: i for i in prev_file.get("items", [])} if prev_file.get("rules") == RULES_VERSION else {}
+    merged, base_cutoff = {}, NOW - KEEP_DAYS[tab] * DAY
+    for src in sources:
+        entries = fetched[src["id"]][0]
+        kept = 0
+        lab = is_lab(src)
+        cutoff = NOW - LAB_DAYS * DAY if lab else base_cutoff
+        for it in items_from(src, entries):
+            if it["id"] in merged:
+                continue
+            old = prev.get(it["id"])
+            it["seen"] = old["seen"] if old else (seen_before.get(it["id"]) or NOW)
+            if it["ts"] is None:
+                it["ts"] = it["seen"]
+            # A lab post older than the normal window is a backfill, not news: file it by its own date.
+            if lab and not old and it["ts"] < base_cutoff:
+                it["seen"] = min(it["seen"], it["ts"])
+            if lab and kept >= LAB_MAX and it["ts"] < base_cutoff:
+                continue
+            if it["ts"] >= cutoff or (lab and kept < LAB_MIN and it["ts"] >= NOW - LAB_FLOOR_DAYS * DAY):
+                merged[it["id"]] = it
+                kept += 1
+        fetched[src["id"]][3]["kept"] = kept
+    by_id = {s["id"]: s for s in sources}
+    for pid, it in prev.items():
+        src = by_id.get(it["src"])
+        if pid in merged or src is None or it["ts"] < (NOW - LAB_DAYS * DAY if is_lab(src) else base_cutoff):
+            continue
+        # Older items get the same cleanup and filters as fresh ones, so rule changes apply to them too.
+        if it.get("summary"):
+            it["summary"] = JUNK.sub("", it["summary"]).strip() or None
+        if src.get("nosummary"):
+            it.pop("summary", None)
+        if not passes(src, it["title"], it.get("summary")):
+            continue
+        merged[pid] = it
+    # The same post can come twice from one source under two links (Google files a post in
+    # two categories; Import AI has two addresses). Keep the copy seen first.
+    first = {}
+    for it in sorted(merged.values(), key=lambda i: (i.get("seen") or 0, i["id"])):
+        key = (it["src"], title_key(it["title"]))
+        other = first.get(key)
+        if other is not None and abs((other["ts"] or 0) - (it["ts"] or 0)) <= 3 * DAY:
+            del merged[it["id"]]
+        else:
+            first[key] = it
+    labs = {s["id"] for s in sources if is_lab(s)}
+    # Cards sort by when we first saw them, so fresh posts land on top. A post we only saw
+    # well after it was published (a late run, a list that adds older items) goes to its
+    # real time instead of jumping above newer stories.
+    for it in merged.values():
+        if it.get("seen") and it["ts"] and it["seen"] > it["ts"] + LATE_SECS:
+            it["seen"] = it["ts"] + LATE_SECS
+    ranked = sorted(merged.values(), key=lambda i: i["ts"], reverse=True)
+    # Day ranks: within each source and UTC day, 1 is the best card. Readers see the top
+    # perDay (3 by default) and can pick Fewer (1) or More (10) per source in newer readers.
+    ranked = day_ranks(ranked, by_id, {i["id"]: i.get("dr") for i in prev.values()})
+    picks = pick_items(tab, sources, seen_before)
+    pick_ids = {i["id"] for i in picks}
+    ranked = picks + [i for i in ranked if i["id"] not in pick_ids]
+    others = [i for i in ranked if i["src"] not in labs][:CAP[tab]]
+    items = sorted(others + [i for i in ranked if i["src"] in labs], key=lambda i: i["ts"], reverse=True)
+    add_previews(items, sources)
+    for i in items:
+        if not i.get("image"):
+            i.pop("image", None)
+        if not i.get("summary"):
+            i.pop("summary", None)
+    save(f"{tab}.v2.json", {"updated": NOW, "rules": RULES_VERSION, "items": items})
+    # Older readers use this file: each source's default share, no extras.
+    per_day = {s["id"]: s.get("perDay", PER_DAY) for s in sources}
+    default = [i for i in items if i.get("dr") is None or i["dr"] <= per_day.get(i["src"], PER_DAY)]
+    save(f"{tab}.json", {"updated": NOW, "rules": RULES_VERSION, "items": default})
+    return len(default)
+
+
+# ---------------------------------------------------------------- repos
+
+def repos_in(*blobs):
+    found = []
+    for b in blobs:
+        for owner, repo in GH.findall(b or ""):
+            repo = re.sub(r"\.git$", "", repo).rstrip(".")
+            if owner.lower() in GH_RESERVED or not repo or repo.startswith("."):
+                continue
+            full = f"{owner}/{repo}"
+            if full.lower() not in (f.lower() for f in found):
+                found.append(full)
+    return found
+
+
+def repo_candidates(sources, fetched):
+    cands, cutoff = {}, NOW - 7 * DAY
+    for src in sources:
+        entries = fetched[src["id"]][0]
+        names = []
+        if src.get("kind") == "picks":
+            continue
+        if src.get("kind") == "gh_search":
+            for d in entries if isinstance(entries, list) else []:
+                SEARCH_META[d["full_name"].lower()] = repo_meta(d)
+                names.append(d["full_name"])
+        else:
+            for e in entries[:60]:
+                t = when(e)
+                if t and t < cutoff:
+                    continue
+                blobs = [e.get("link")] if src.get("linkonly") else \
+                    [e.get("link"), e.get("summary")] + [c.get("value") for c in e.get("content") or []]
+                names += repos_in(*blobs)
+        for full in names:
+            c = cands.setdefault(full.lower(), {"full": full, "via": []})
+            if src["id"] not in c["via"]:
+                c["via"].append(src["id"])
+        fetched[src["id"]][3]["repos"] = len(set(n.lower() for n in names))
+    return cands
+
+
+def gh_repo(full):
+    try:
+        d = json.loads(get(f"https://api.github.com/repos/{full}", headers=gh_headers()))
+    except urllib.error.HTTPError as ex:
+        if ex.code in (404, 451):
+            return {"missing": True}
+        raise
+    return repo_meta(d)
+
+
+def is_seo(meta):
+    blob = f"{meta.get('full', '').replace('-', ' ').replace('_', ' ')} {meta.get('desc', '')}"
+    if SPAM_RE.search(blob):
+        return False
+    return bool(SEO_REPO_RE.search(blob))
+
+
+def build_repos(sources, fetched, state):
+    known = state.setdefault("repos", {})
+    cands = repo_candidates(sources, fetched)
+    today = time.strftime("%Y-%m-%d", time.gmtime(NOW))
+    calls = 0
+    # Look up new candidates first, then refresh stale ones while budget lasts.
+    order = sorted(cands, key=lambda k: k in known)
+    order += [k for k in known if k not in cands]
+    for key in order:
+        st = known.get(key)
+        stale = not st or NOW - st.get("fetched", 0) > (12 * 3600 if st.get("ok") else 7 * DAY)
+        if not stale or calls >= GH_CALLS:
+            continue
+        if not st and key not in cands:
+            continue
+        meta = SEARCH_META.get(key)
+        if meta is None:
+            calls += 1
+        try:
+            meta = meta or gh_repo((st or {}).get("meta", {}).get("full") or cands[key]["full"])
+        except Exception as ex:
+            log("github api", key, ex)
+            if "403" in str(ex) or "429" in str(ex):
+                break
+            continue
+        st = known.setdefault(key, {"first": NOW, "via": []})
+        st["fetched"] = NOW
+        if meta.get("missing"):
+            st["ok"] = False
+            continue
+        st["meta"] = meta
+        st["ok"] = is_seo(meta) and not meta["fork"] and not meta["archived"]
+        hist = st.setdefault("stars", {})
+        hist[today] = meta["stars"]
+        for d in sorted(hist)[:-10]:
+            del hist[d]
+    for key, c in cands.items():
+        st = known.get(key)
+        if st:
+            for v in c["via"]:
+                if v not in st.setdefault("via", []):
+                    st["via"].append(v)
+    # Forget sources that were removed, and repos that only they found.
+    live = {s["id"] for s in sources}
+    for key in list(known):
+        st = known[key]
+        st["via"] = [v for v in st.get("via", []) if v in live]
+        if not st["via"]:
+            del known[key]
+    cutoff = NOW - KEEP_DAYS["repos"] * DAY
+    for key in [k for k, st in known.items() if st.get("first", NOW) < cutoff and k not in cands]:
+        del known[key]
+
+    items = []
+    for key, st in known.items():
+        m = st.get("meta")
+        if not st.get("ok") or not m or st.get("first", 0) < cutoff:
+            continue
+        searched = any(v.startswith("gh-") for v in st["via"])     # the search query set its own floor
+        if m["stars"] < REPO_MIN_STARS and not searched:
+            continue
+        it = {"id": "gh:" + key, "src": st["via"][0], "via": st["via"], "title": m["full"],
+              "summary": trim(m["desc"]), "url": m["url"], "ts": st["first"], "seen": st["first"],
+              "stars": m["stars"], "lang": m["lang"], "topics": m["topics"][:4],
+              "license": m["license"], "created": m["created"], "home": m["home"]}
+        if m.get("avatar"):
+            it["image"] = m["avatar"] + ("&" if "?" in m["avatar"] else "?") + "s=128"
+        hist = st.get("stars", {})
+        if today in hist:
+            age = lambda d: NOW - calendar.timegm(time.strptime(d, "%Y-%m-%d"))
+            older = [d for d in sorted(hist) if d != today and age(d) <= 7.5 * DAY]
+            if older:
+                it["gain"] = hist[today] - hist[older[0]]
+                it["gainDays"] = max(1, round(age(older[0]) / DAY))
+        items.append({k: v for k, v in it.items() if v not in (None, "", [])})
+    prev_repos = {i["id"]: i.get("seen") for i in load(os.path.join(PREV, "repos.json"), {}).get("items", [])}
+    picks = pick_items("repos", sources, prev_repos)
+    items = picks + [i for i in items if i.get("url") not in {p["url"] for p in picks}]
+    items.sort(key=lambda i: i["ts"], reverse=True)
+    items = items[:CAP["repos"]]
+    save("repos.json", {"updated": NOW, "items": items})
+    log(f"repos: {len(cands)} candidates, {calls} GitHub lookups, {len(items)} shown")
+    return len(items), len(cands), calls
+
+
+# ---------------------------------------------------------------- main
+
+def home_of(s):
+    if s["home"] == "$STORE_URL":
+        return os.environ.get("STORE_URL") or "https://play.google.com/store/apps"
+    return s["home"]
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    sources = load(SOURCES, [])
+    state = load(os.path.join(PREV, "state.json"), {})
+    if state.get("v") != STATE_VERSION:
+        state = {"v": STATE_VERSION}
+    global STATE
+    STATE = state
+    hn = state.get("hn", {})
+    for k in [k for k, h in hn.items() if not h or h[-1][0] < NOW - 3 * DAY]:
+        del hn[k]
+    # Several sources share a feed URL (one for news, one for repos), so fetch each URL once.
+    by_url, fetched = {}, {}
+    with cf.ThreadPoolExecutor(12) as pool:
+        futs = {}
+        for s in sources:
+            key = json.dumps(s["url"])
+            if key not in futs:
+                futs[key] = pool.submit(fetch_source, s)
+        for key, fut in futs.items():
+            by_url[key] = fut.result()
+    for s in sources:
+        entries, used, err = by_url[json.dumps(s["url"])]
+        fetched[s["id"]] = (entries, used, err, {})
+
+    prune_previews()
+    counts = {}
+    for tab in ("news", "products", "signals"):
+        counts[tab] = build_tab(tab, [s for s in sources if s["tab"] == tab], fetched)
+    counts["repos"], cands, calls = build_repos([s for s in sources if s["tab"] == "repos"], fetched, state)
+
+    out_sources = []
+    for s in sources:
+        entries, used, err, stats = fetched[s["id"]]
+        prev_ok = (state.get("health", {}).get(s["id"]) or {}).get("lastOk")
+        ok = err is None
+        state.setdefault("health", {})[s["id"]] = {"lastOk": NOW if ok else prev_ok, "error": err}
+        out_sources.append({k: v for k, v in {
+            "id": s["id"], "name": s["name"], "tab": s["tab"], "group": s["group"], "home": home_of(s),
+            "desc": s.get("desc"), "on": s.get("on", True), "ok": ok,
+            **({"defaultOff": True} if s.get("defaultOff") else {}),
+            **({"perDay": s.get("perDay", PER_DAY)} if s["tab"] in ("news", "products", "signals") else {}),
+        }.items() if v is not None})
+        report.append(f"| {s['tab']} | {s['id']} | {'ok' if ok else 'FAIL'} | {len(entries)} | "
+                      f"{stats.get('kept', stats.get('repos', ''))} | {(used or '')[:70]} | {err or ''} |")
+    save("sources.json", {"updated": NOW, "sources": out_sources})
+    save("state.json", state)
+    with open(os.path.join(OUT, "report.md"), "w") as f:
+        f.write(f"# Feed report {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(NOW))}\n\n")
+        f.write(f"News {counts['news']}, Products {counts['products']}, Signals {counts['signals']}, "
+                f"Repos {counts['repos']} ({cands} candidates, {calls} GitHub lookups)\n\n")
+        og = state.get("og_stats", [])
+        f.write("Preview images: " + ", ".join(f"read {o['read']}, found {o['found']}, failed {o['failed']}" for o in og) + "\n\n")
+        f.write("| tab | source | status | entries | kept/repos | url | error |\n|---|---|---|---|---|---|---|\n")
+        f.write("\n".join(report) + "\n")
+    log(open(os.path.join(OUT, "report.md")).read())
+
+
+main()

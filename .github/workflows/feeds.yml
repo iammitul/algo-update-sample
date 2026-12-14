@@ -1,0 +1,53 @@
+name: Refresh lists
+
+# Builds the generated lists. Output lives on the "feeds" branch as a single commit that is
+# replaced every run, so the repository history does not grow every hour.
+
+on:
+  schedule:
+    - cron: "23 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["tools/**", ".github/workflows/feeds.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: feeds
+  cancel-in-progress: false
+
+jobs:
+  feeds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install feedparser==6.0.11
+      - name: Get the previous output
+        run: |
+          mkdir -p prev out
+          if git fetch --depth 1 origin feeds; then git archive FETCH_HEAD | tar -x -C prev; fi
+      - name: Build lists
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STORE_URL: ${{ vars.STORE_URL }}
+        run: python3 tools/build_feeds.py tools/sources.json prev out
+      - name: Build dated events
+        run: python3 tools/build_updates.py tools/updates_seed.json prev out || cp prev/updates.json out/ 2>/dev/null || true
+      - name: Report
+        run: cat out/updates_report.md out/report.md >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+      - name: Publish to the feeds branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd out
+          git init -q -b feeds
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Data $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" feeds

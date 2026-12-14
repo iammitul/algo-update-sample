@@ -1,0 +1,466 @@
+[
+ {
+  "id": "seed:panda-2011-02-24",
+  "name": "Panda",
+  "service": "Ranking",
+  "begin": "2011-02-24",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:penguin-2012-04-24",
+  "name": "Penguin",
+  "service": "Ranking",
+  "begin": "2012-04-24",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:hummingbird-2013-08-20",
+  "name": "Hummingbird",
+  "service": "Ranking",
+  "begin": "2013-08-20",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:pigeon-local-2014-07-24",
+  "name": "Pigeon (local)",
+  "service": "Ranking",
+  "begin": "2014-07-24",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:mobile-friendly-update-2015-04-21",
+  "name": "Mobile-friendly update",
+  "service": "Ranking",
+  "begin": "2015-04-21",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:rankbrain-2015-10-26",
+  "name": "RankBrain",
+  "service": "Ranking",
+  "begin": "2015-10-26",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:possum-local-2016-09-01",
+  "name": "Possum (local)",
+  "service": "Ranking",
+  "begin": "2016-09-01",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:penguin-4-0-real-time-2016-09-23",
+  "name": "Penguin 4.0 (real-time)",
+  "service": "Ranking",
+  "begin": "2016-09-23",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:fred-2017-03-07",
+  "name": "Fred",
+  "service": "Ranking",
+  "begin": "2017-03-07",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:mobile-first-indexing-rollout-2018-03-26",
+  "name": "Mobile-first indexing rollout",
+  "service": "Ranking",
+  "begin": "2018-03-26",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:speed-update-2018-07-09",
+  "name": "Speed update",
+  "service": "Ranking",
+  "begin": "2018-07-09",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:august-2018-core-update-medic-2018-08-01",
+  "name": "August 2018 core update (Medic)",
+  "service": "Ranking",
+  "begin": "2018-08-01",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:march-2019-core-update-2019-03-12",
+  "name": "March 2019 core update",
+  "service": "Ranking",
+  "begin": "2019-03-12",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:june-2019-core-update-2019-06-03",
+  "name": "June 2019 core update",
+  "service": "Ranking",
+  "begin": "2019-06-03",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:september-2019-core-update-2019-09-24",
+  "name": "September 2019 core update",
+  "service": "Ranking",
+  "begin": "2019-09-24",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:bert-2019-10-22",
+  "name": "BERT",
+  "service": "Ranking",
+  "begin": "2019-10-22",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:january-2020-core-update-2020-01-13",
+  "name": "January 2020 core update",
+  "service": "Ranking",
+  "begin": "2020-01-13",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:may-2020-core-update-2020-05-04",
+  "name": "May 2020 core update",
+  "service": "Ranking",
+  "begin": "2020-05-04",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:december-2020-core-update-2020-12-03",
+  "name": "December 2020 core update",
+  "service": "Ranking",
+  "begin": "2020-12-03",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:passage-ranking-2021-02-10",
+  "name": "Passage ranking",
+  "service": "Ranking",
+  "begin": "2021-02-10",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:april-2021-product-reviews-update-2021-04-08",
+  "name": "April 2021 product reviews update",
+  "service": "Ranking",
+  "begin": "2021-04-08",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:june-2021-core-update-2021-06-02",
+  "name": "June 2021 core update",
+  "service": "Ranking",
+  "begin": "2021-06-02",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:page-experience-update-2021-06-15",
+  "name": "Page experience update",
+  "service": "Ranking",
+  "begin": "2021-06-15",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:july-2021-core-update-2021-07-01",
+  "name": "July 2021 core update",
+  "service": "Ranking",
+  "begin": "2021-07-01",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:july-2021-link-spam-update-2021-07-26",
+  "name": "July 2021 link spam update",
+  "service": "Ranking",
+  "begin": "2021-07-26",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:november-2021-core-update-2021-11-17",
+  "name": "November 2021 core update",
+  "service": "Ranking",
+  "begin": "2021-11-17",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:december-2021-product-reviews-update-2021-12-01",
+  "name": "December 2021 product reviews update",
+  "service": "Ranking",
+  "begin": "2021-12-01",
+  "end": null,
+  "from": "history"
+ },
+ {
+  "id": "seed:page-experience-update-for-desktop-2022-02-22",
+  "name": "Page experience update for desktop",
+  "service": "Ranking",
+  "begin": "2022-02-22",
+  "end": "2022-03-03",
+  "from": "status"
+ },
+ {
+  "id": "seed:march-2022-product-reviews-update-2022-03-23",
+  "name": "March 2022 product reviews update",
+  "service": "Ranking",
+  "begin": "2022-03-23",
+  "end": "2022-04-06",
+  "from": "status"
+ },
+ {
+  "id": "seed:may-2022-core-update-2022-05-25",
+  "name": "May 2022 core update",
+  "service": "Ranking",
+  "begin": "2022-05-25",
+  "end": "2022-06-09",
+  "from": "status"
+ },
+ {
+  "id": "seed:july-2022-product-reviews-update-2022-07-27",
+  "name": "July 2022 product reviews update",
+  "service": "Ranking",
+  "begin": "2022-07-27",
+  "end": "2022-08-02",
+  "from": "status"
+ },
+ {
+  "id": "seed:august-2022-helpful-content-update-2022-08-25",
+  "name": "August 2022 helpful content update",
+  "service": "Ranking",
+  "begin": "2022-08-25",
+  "end": "2022-09-09",
+  "from": "status"
+ },
+ {
+  "id": "seed:september-2022-core-update-2022-09-12",
+  "name": "September 2022 core update",
+  "service": "Ranking",
+  "begin": "2022-09-12",
+  "end": "2022-09-26",
+  "from": "status"
+ },
+ {
+  "id": "seed:september-2022-product-reviews-update-2022-09-20",
+  "name": "September 2022 product reviews update",
+  "service": "Ranking",
+  "begin": "2022-09-20",
+  "end": "2022-09-26",
+  "from": "status"
+ },
+ {
+  "id": "seed:october-2022-spam-update-2022-10-19",
+  "name": "October 2022 spam update",
+  "service": "Ranking",
+  "begin": "2022-10-19",
+  "end": "2022-10-21",
+  "from": "status"
+ },
+ {
+  "id": "seed:december-2022-helpful-content-update-2022-12-05",
+  "name": "December 2022 helpful content update",
+  "service": "Ranking",
+  "begin": "2022-12-05",
+  "end": "2023-01-12",
+  "from": "status"
+ },
+ {
+  "id": "seed:december-2022-link-spam-update-2022-12-14",
+  "name": "December 2022 link spam update",
+  "service": "Ranking",
+  "begin": "2022-12-14",
+  "end": "2023-01-12",
+  "from": "status"
+ },
+ {
+  "id": "seed:february-2023-product-reviews-update-2023-02-21",
+  "name": "February 2023 product reviews update",
+  "service": "Ranking",
+  "begin": "2023-02-21",
+  "end": "2023-03-07",
+  "from": "status"
+ },
+ {
+  "id": "seed:march-2023-core-update-2023-03-15",
+  "name": "March 2023 core update",
+  "service": "Ranking",
+  "begin": "2023-03-15",
+  "end": "2023-03-28",
+  "from": "status"
+ },
+ {
+  "id": "seed:april-2023-reviews-update-2023-04-12",
+  "name": "April 2023 reviews update",
+  "service": "Ranking",
+  "begin": "2023-04-12",
+  "end": "2023-04-25",
+  "from": "status"
+ },
+ {
+  "id": "seed:august-2023-core-update-2023-08-22",
+  "name": "August 2023 core update",
+  "service": "Ranking",
+  "begin": "2023-08-22",
+  "end": "2023-09-07",
+  "from": "status"
+ },
+ {
+  "id": "seed:september-2023-helpful-content-update-2023-09-14",
+  "name": "September 2023 helpful content update",
+  "service": "Ranking",
+  "begin": "2023-09-14",
+  "end": "2023-09-27",
+  "from": "status"
+ },
+ {
+  "id": "seed:october-2023-spam-update-2023-10-04",
+  "name": "October 2023 spam update",
+  "service": "Ranking",
+  "begin": "2023-10-04",
+  "end": "2023-10-19",
+  "from": "status"
+ },
+ {
+  "id": "seed:ranking-is-experiencing-an-ongoing-issue-2023-10-05",
+  "name": "Ranking is experiencing an ongoing issue",
+  "service": "Ranking",
+  "begin": "2023-10-05",
+  "end": "2023-10-31",
+  "from": "status"
+ },
+ {
+  "id": "seed:october-2023-core-update-2023-10-05",
+  "name": "October 2023 core update",
+  "service": "Ranking",
+  "begin": "2023-10-05",
+  "end": "2023-10-18",
+  "from": "status"
+ },
+ {
+  "id": "seed:november-2023-core-update-2023-11-02",
+  "name": "November 2023 core update",
+  "service": "Ranking",
+  "begin": "2023-11-02",
+  "end": "2023-11-27",
+  "from": "status"
+ },
+ {
+  "id": "seed:november-2023-reviews-update-2023-11-08",
+  "name": "November 2023 reviews update",
+  "service": "Ranking",
+  "begin": "2023-11-08",
+  "end": "2023-12-07",
+  "from": "status"
+ },
+ {
+  "id": "seed:march-2024-core-update-2024-03-05",
+  "name": "March 2024 core update",
+  "service": "Ranking",
+  "begin": "2024-03-05",
+  "end": "2024-04-19",
+  "from": "status"
+ },
+ {
+  "id": "seed:march-2024-spam-update-2024-03-05",
+  "name": "March 2024 spam update",
+  "service": "Ranking",
+  "begin": "2024-03-05",
+  "end": "2024-03-19",
+  "from": "status"
+ },
+ {
+  "id": "seed:june-2024-spam-update-2024-06-20",
+  "name": "June 2024 spam update",
+  "service": "Ranking",
+  "begin": "2024-06-20",
+  "end": "2024-06-27",
+  "from": "status"
+ },
+ {
+  "id": "seed:august-2024-core-update-2024-08-15",
+  "name": "August 2024 core update",
+  "service": "Ranking",
+  "begin": "2024-08-15",
+  "end": "2024-09-03",
+  "from": "status"
+ },
+ {
+  "id": "seed:ranking-is-experiencing-an-ongoing-issue-2024-08-15",
+  "name": "Ranking is experiencing an ongoing issue",
+  "service": "Ranking",
+  "begin": "2024-08-15",
+  "end": "2024-08-19",
+  "from": "status"
+ },
+ {
+  "id": "seed:november-2024-core-update-2024-11-11",
+  "name": "November 2024 core update",
+  "service": "Ranking",
+  "begin": "2024-11-11",
+  "end": "2024-12-04",
+  "from": "status"
+ },
+ {
+  "id": "seed:december-2024-core-update-2024-12-12",
+  "name": "December 2024 core update",
+  "service": "Ranking",
+  "begin": "2024-12-12",
+  "end": "2024-12-18",
+  "from": "status"
+ },
+ {
+  "id": "seed:december-2024-spam-update-2024-12-19",
+  "name": "December 2024 spam update",
+  "service": "Ranking",
+  "begin": "2024-12-19",
+  "end": "2024-12-26",
+  "from": "status"
+ },
+ {
+  "id": "seed:march-2025-core-update-2025-03-13",
+  "name": "March 2025 core update",
+  "service": "Ranking",
+  "begin": "2025-03-13",
+  "end": "2025-03-26",
+  "from": "status"
+ },
+ {
+  "id": "seed:june-2025-core-update-2025-06-30",
+  "name": "June 2025 core update",
+  "service": "Ranking",
+  "begin": "2025-06-30",
+  "end": "2025-07-16",
+  "from": "status"
+ },
+ {
+  "id": "seed:august-2025-spam-update-2025-08-26",
+  "name": "August 2025 spam update",
+  "service": "Ranking",
+  "begin": "2025-08-26",
+  "end": "2025-09-21",
+  "from": "status"
+ }
+]
