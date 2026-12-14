@@ -438,7 +438,7 @@ def passes(src, title, summary, tags=None):
     blob = f"{title} {summary or ''}"
     if src.get("filter") == "seo" and not SEO_RE.search(blob):
         return False
-    if src.get("require") and not re.search(src["require"], blob, re.I):
+    if src.get("require") and not re.search(r"\b(?:" + src["require"] + r")\b", blob, re.I):
         return False
     if src.get("skip_title") and re.search(src["skip_title"], title, re.I):
         return False
