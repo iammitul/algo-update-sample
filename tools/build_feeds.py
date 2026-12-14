@@ -43,7 +43,7 @@ SUMMARY_LEN = 280
 GH_CALLS = 450          # GitHub API budget per run (the Actions token allows 1,000 an hour)
 REPO_MIN_STARS = 10
 STATE_VERSION = 2       # bump to rebuild repo history from scratch
-RULES_VERSION = 5       # bump when News/Products filters change, so kept items are sorted again
+RULES_VERSION = 6       # bump when News/Products filters change, so kept items are sorted again
 
 # Official and vendor blogs mix product news with guides, studies and events. Products keeps posts that are
 # tagged as products or announce something; News gets the rest.
@@ -110,6 +110,16 @@ OFFTOPIC_RE = re.compile(
     r"live translate|recipes?|merchandise|smart bidding|performance max|pmax|google ads api|"
     r"bidding strateg\w*|ad copy|ppc prompts?|vlog|office tour|swag|jobs in search marketing|"
     r"we'?re hiring|job openings?)\b", re.I)
+# For busy sources that mix search news with ads, legal and business news ("strict": true):
+# the title itself has to be about search.
+SEO_TITLE_RE = re.compile(
+    r"\b(seo|google search|search console|core update|spam update|algorithm update|ai overviews?|ai mode|aeo|geo|"
+    r"generative engine\w*|answer engines?|llms\.txt|structured data|schema|rich results?|featured snippets?|"
+    r"index(?:ing|ed|now)|googlebot|crawl\w*|gptbot|backlinks?|serps?|organic|search traffic|search results?|"
+    r"rankings?|ranking factors?|chatgpt search|perplexity|ai search|search visibility|ai visibility|ai citations?|"
+    r"business profiles?|business hub|rater guidelines|rater manual|quality raters?|robots\.txt|sitemaps?|"
+    r"canonical\w*|google discover|zero-click|search quality|e-e-a-t|helpful content|core web vitals|search live|"
+    r"search engines?|bing search|publisher traffic|referral traffic|ai referrals?|search central|site reputation)\b", re.I)
 # A bare package release such as "sqlite-utils 4.2.2" or "datasette-charts-pie 0.1a0".
 RELEASE_NOTE_RE = re.compile(r"^[\w.-]+ v?\d+(?:\.\d+)+[\w.-]*$")
 SEO_TOPICS = {"seo", "seo-tools", "seo-audit", "technical-seo", "programmatic-seo", "ai-seo", "aeo",
@@ -124,7 +134,7 @@ SEO_REPO_RE = re.compile(
     r"sitemaps?|robots\.txt|generative engine\w*|answer engine\w*|aeo|ai visibility|ai search|llm visibility|"
     r"rank(?:ing)? track\w*|keyword research|backlinks?|indexnow|lighthouse|core web vitals|meta tags|"
     r"google search|bing webmaster|search visibility|ai citations?|programmatic seo|search rankings?|"
-    r"gmb|google business profiles?|local seo)\b"
+    r"gmb|google business profiles?|local seo|agentic commerce|ai shopping|agent readiness)\b"
     r"|\bgeo\b(?=.{0,40}\b(?:ai|llm|search|seo|chatgpt|aeo|visibility)\b)"
     r"|\b(?:ai|llm|search|seo|chatgpt|aeo)\b.{0,40}\bgeo\b", re.I)
 SPAM_RE = re.compile(r"usdt|crypto|casino|betting|gambl|\bvcc\b|virtual card|uid checker|free ?fire|\bapk\b|mod menu|"
@@ -465,6 +475,10 @@ def passes(src, title, summary, tags=None):
             return False
     if src.get("require") and not re.search(r"\b(?:" + src["require"] + r")\b", blob, re.I):
         return False
+    if src.get("strict") and not SEO_TITLE_RE.search(title):
+        return False
+    if src.get("require_title") and not re.search(r"\b(?:" + src["require_title"] + r")\b", title, re.I):
+        return False
     if src.get("skip_title") and re.search(src["skip_title"], title, re.I):
         return False
     if src.get("skip_releases") and RELEASE_NOTE_RE.match(title):
@@ -702,11 +716,20 @@ def gh_repo(full):
     return repo_meta(d)
 
 
+# A passing mention of llms.txt is not enough: many blog themes and agent kits list it as a feature.
+WEAK_REPO_WORDS = {"llms.txt", "llms-txt"}
+
+
 def is_seo(meta):
     blob = f"{meta.get('full', '').replace('-', ' ').replace('_', ' ')} {meta.get('desc', '')}"
     if SPAM_RE.search(blob):
         return False
-    return bool(SEO_REPO_RE.search(blob))
+    hits = {m.group(0).lower() for m in SEO_REPO_RE.finditer(blob)}
+    if not hits:
+        return False
+    if hits <= WEAK_REPO_WORDS:
+        return "llms" in meta.get("full", "").lower()     # an llms.txt tool itself
+    return True
 
 
 def build_repos(sources, fetched, state):
@@ -765,7 +788,7 @@ def build_repos(sources, fetched, state):
     items = []
     for key, st in known.items():
         m = st.get("meta")
-        if not st.get("ok") or not m or st.get("first", 0) < cutoff:
+        if not st.get("ok") or not m or st.get("first", 0) < cutoff or not is_seo(m):
             continue
         searched = any(v.startswith("gh-") for v in st["via"])     # the search query set its own floor
         if m["stars"] < REPO_MIN_STARS and not searched:
