@@ -261,7 +261,7 @@ OG_KEEP_DAYS = 30
 
 # Sites that refuse every automated read; asking them each hour only wastes time.
 NO_PREVIEW_HOSTS = ("producthunt.com",)
-RELAY_HOSTS = ("lilyraynyc.substack.com",)
+RELAY_HOSTS = ()
 
 
 DESC_RE = [re.compile(p, re.I) for p in (
@@ -819,6 +819,24 @@ def build_repos(sources, fetched, state):
 
 # ---------------------------------------------------------------- main
 
+# Some sites turn away every request from cloud servers (GitHub, Cloudflare) but serve their
+# feed to readers. The app reads those feeds itself, with the same rules as this job.
+PHONE_KEYS = ("skip_title", "strict", "category", "skip_category", "require", "require_title", "topic", "max")
+
+
+def phone_spec(s):
+    urls = s["url"] if isinstance(s["url"], list) else [s["url"]]
+    spec = {"url": [u for u in urls if not u.startswith("relay:")], "lab": is_lab(s),
+            "keepDays": LAB_DAYS if is_lab(s) else KEEP_DAYS[s["tab"]], "baseDays": KEEP_DAYS[s["tab"]]}
+    spec.update({k: s[k] for k in PHONE_KEYS if k in s})
+    return spec
+
+
+PHONE_RULES = {"seo": SEO_RE.pattern, "offtopic": OFFTOPIC_RE.pattern, "title": SEO_TITLE_RE.pattern,
+               "junk": JUNK.pattern, "summaryLen": SUMMARY_LEN, "maxPerDay": MAX_PER_DAY,
+               "labMax": LAB_MAX, "labMin": LAB_MIN, "labFloorDays": LAB_FLOOR_DAYS, "lateSecs": LATE_SECS}
+
+
 def home_of(s):
     if s["home"] == "$STORE_URL":
         return os.environ.get("STORE_URL") or "https://play.google.com/store/apps"
@@ -842,11 +860,14 @@ def main():
         futs = {}
         for s in sources:
             key = json.dumps(s["url"])
-            if key not in futs:
+            if key not in futs and s.get("fetch") != "phone":
                 futs[key] = pool.submit(fetch_source, s)
         for key, fut in futs.items():
             by_url[key] = fut.result()
     for s in sources:
+        if s.get("fetch") == "phone":
+            fetched[s["id"]] = ([], "read by the app", None, {})
+            continue
         entries, used, err = by_url[json.dumps(s["url"])]
         fetched[s["id"]] = (entries, used, err, {})
 
@@ -867,10 +888,11 @@ def main():
             "desc": s.get("desc"), "on": s.get("on", True), "ok": ok,
             **({"defaultOff": True} if s.get("defaultOff") else {}),
             **({"perDay": s.get("perDay", PER_DAY)} if s["tab"] in ("news", "products", "signals") else {}),
+            **({"phone": phone_spec(s)} if s.get("fetch") == "phone" else {}),
         }.items() if v is not None})
         report.append(f"| {s['tab']} | {s['id']} | {'ok' if ok else 'FAIL'} | {len(entries)} | "
                       f"{stats.get('kept', stats.get('repos', ''))} | {(used or '')[:70]} | {err or ''} |")
-    save("sources.json", {"updated": NOW, "sources": out_sources})
+    save("sources.json", {"updated": NOW, "sources": out_sources, "phoneRules": PHONE_RULES})
     save("state.json", state)
     with open(os.path.join(OUT, "report.md"), "w") as f:
         f.write(f"# Feed report {time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(NOW))}\n\n")
