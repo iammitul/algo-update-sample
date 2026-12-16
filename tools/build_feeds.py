@@ -17,7 +17,7 @@ DAY = 86400
 UA = "Mozilla/5.0 (compatible; feed-fetcher/1.0)"
 BROWSER_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
 TOKEN = os.environ.get("GH_TOKEN", "")
-KEEP_DAYS = {"news": 5, "products": 15, "repos": 15, "signals": 30}
+KEEP_DAYS = {"news": 5, "products": 30, "repos": 15, "signals": 30}
 # Official blogs and analysts post rarely, so they keep a longer window (and a few posts each) instead of vanishing after a week.
 LAB_DAYS, LAB_MAX = 15, 6
 LAB_MIN, LAB_FLOOR_DAYS = 2, 60   # a quiet lab still shows its latest 2 posts from the last 60 days
@@ -38,12 +38,12 @@ LAB_GROUPS = {"Search engines", "Analysts", "Local SEO", "Podcasts and video", "
 
 def is_lab(src):
     return src.get("group") in LAB_GROUPS
-CAP = {"news": 600, "products": 400, "repos": 300, "signals": 200}
+CAP = {"news": 600, "products": 700, "repos": 300, "signals": 200}
 SUMMARY_LEN = 280
 GH_CALLS = 450          # GitHub API budget per run (the Actions token allows 1,000 an hour)
 REPO_MIN_STARS = 10
 STATE_VERSION = 2       # bump to rebuild repo history from scratch
-RULES_VERSION = 6       # bump when News/Products filters change, so kept items are sorted again
+RULES_VERSION = 7       # bump when News/Products filters change, so kept items are sorted again
 
 # Official and vendor blogs mix product news with guides, studies and events. Products keeps posts that are
 # tagged as products or announce something; News gets the rest.
@@ -594,7 +594,7 @@ def build_tab(tab, sources, fetched):
         entries = fetched[src["id"]][0]
         kept = 0
         lab = is_lab(src)
-        cutoff = NOW - LAB_DAYS * DAY if lab else base_cutoff
+        cutoff = min(NOW - LAB_DAYS * DAY, base_cutoff) if lab else base_cutoff
         for it in items_from(src, entries):
             if it["id"] in merged:
                 continue
@@ -614,7 +614,7 @@ def build_tab(tab, sources, fetched):
     by_id = {s["id"]: s for s in sources}
     for pid, it in prev.items():
         src = by_id.get(it["src"])
-        if pid in merged or src is None or it["ts"] < (NOW - LAB_DAYS * DAY if is_lab(src) else base_cutoff):
+        if pid in merged or src is None or it["ts"] < (min(NOW - LAB_DAYS * DAY, base_cutoff) if is_lab(src) else base_cutoff):
             continue
         # Older items get the same cleanup and filters as fresh ones, so rule changes apply to them too.
         if it.get("summary"):
@@ -827,7 +827,7 @@ PHONE_KEYS = ("skip_title", "strict", "category", "skip_category", "require", "r
 def phone_spec(s):
     urls = s["url"] if isinstance(s["url"], list) else [s["url"]]
     spec = {"url": [u for u in urls if not u.startswith("relay:")], "lab": is_lab(s),
-            "keepDays": LAB_DAYS if is_lab(s) else KEEP_DAYS[s["tab"]], "baseDays": KEEP_DAYS[s["tab"]]}
+            "keepDays": max(LAB_DAYS, KEEP_DAYS[s["tab"]]) if is_lab(s) else KEEP_DAYS[s["tab"]], "baseDays": KEEP_DAYS[s["tab"]]}
     spec.update({k: s[k] for k in PHONE_KEYS if k in s})
     return spec
 
