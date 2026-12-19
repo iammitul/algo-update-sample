@@ -1,0 +1,135 @@
+{
+"updated": 1797690259,
+"pageOk": true,
+"items": [
+{
+"start": "2026-12-05",
+"end": null,
+"surface": "web",
+"metrics": [
+"branded"
+],
+"kind": "change",
+"text": "Branded query classification was refined, so branded clicks and impressions may drop. Totals are not affected."
+},
+{
+"start": "2026-11-09",
+"end": "2026-11-11",
+"surface": "web",
+"metrics": [
+"ai_impressions"
+],
+"kind": "logging",
+"text": "A logging error reduced generative AI impressions. Search itself was not affected."
+},
+{
+"start": "2026-08-13",
+"end": "2026-08-17",
+"surface": "web",
+"metrics": [
+"ai_impressions"
+],
+"kind": "logging",
+"text": "A logging error reduced generative AI impressions. Google restored the missing data on August 21."
+},
+{
+"start": "2026-08-13",
+"end": "2026-08-13",
+"surface": "discover",
+"metrics": [
+"clicks",
+"impressions"
+],
+"kind": "logging",
+"text": "A logging error reduced Discover clicks and impressions."
+},
+{
+"start": "2026-06-24",
+"end": "2026-06-24",
+"surface": "discover",
+"metrics": [
+"clicks",
+"impressions"
+],
+"kind": "logging",
+"text": "A logging error reduced Discover clicks and impressions."
+},
+{
+"start": "2026-05-21",
+"end": "2026-05-21",
+"surface": "discover",
+"metrics": [
+"clicks",
+"impressions"
+],
+"kind": "logging",
+"text": "A logging error reduced Discover clicks and impressions."
+},
+{
+"start": "2026-05-07",
+"end": null,
+"surface": "web",
+"metrics": [
+"impressions"
+],
+"kind": "change",
+"text": "FAQ rich results stopped appearing in Google Search, so FAQ impressions dropped from May 7."
+},
+{
+"start": "2026-05-07",
+"end": "2026-05-08",
+"surface": "discover",
+"metrics": [
+"clicks",
+"impressions"
+],
+"kind": "logging",
+"text": "A logging error reduced Discover clicks and impressions."
+},
+{
+"start": "2026-04-16",
+"end": "2026-04-27",
+"surface": "web",
+"metrics": [
+"jobs"
+],
+"kind": "logging",
+"text": "A logging error stopped job listing and job details impressions and clicks from being reported."
+},
+{
+"start": "2026-04-03",
+"end": "2026-04-03",
+"surface": "web",
+"metrics": [
+"clicks",
+"impressions"
+],
+"kind": "logging",
+"text": "A logging error prevented Search Console from accurately reporting impressions from May 13, 2025 until April 27, 2026.",
+"from": "page"
+},
+{
+"start": "2026-02-28",
+"end": "2026-03-01",
+"surface": "web",
+"metrics": [
+"impressions"
+],
+"kind": "change",
+"text": "Due to a technical issue, two days (February 28th and March 1st, 2026) are missing from the Bulk data exports for some properties.",
+"from": "page"
+},
+{
+"start": "2025-05-13",
+"end": "2026-04-27",
+"surface": "web",
+"metrics": [
+"impressions",
+"ctr",
+"position"
+],
+"kind": "logging",
+"text": "Impressions were reported inaccurately (clicks were not affected), so impressions, CTR and position in this period are off."
+}
+]
+}
