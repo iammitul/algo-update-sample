@@ -53,6 +53,36 @@ def kind_of(name, service):
     return "other"
 
 
+MONTHS = {m: i for i, m in enumerate(("january", "february", "march", "april", "may", "june", "july", "august",
+                                      "september", "october", "november", "december"), 1)}
+RELEASED = re.compile(r"^\s*(?:we(?:'ve| have)? )?(?:released|started rolling out|began rolling out)\b", re.I)
+ON_DATE = re.compile(r"\bon (" + "|".join(MONTHS) + r") (\d{1,2}), (\d{4})", re.I)
+
+
+def real_start(begin, end, notes):
+    """(start, announced, scheduled) for one entry.
+
+    Some entries open with an advance notice, days or weeks before anything rolls out, and the
+    entry's own begin time is that notice. The start is then the date in the "Released ... on
+    <date>" note, or that note's own time when it names no date. With a notice and no such note
+    the entry is only scheduled.
+    """
+    if not any(re.match(r"\s*pre-?announced\b", n["text"], re.I) for n in notes):
+        return begin, None, False
+    for n in notes:
+        if not RELEASED.match(n["text"]):
+            continue
+        m = ON_DATE.search(n["text"].split(". ")[0])
+        if m:
+            # 18:00 UTC falls on the named day in the source's own time zone and in UTC.
+            start = calendar.timegm((int(m.group(3)), MONTHS[m.group(1).lower()], int(m.group(2)), 18, 0, 0))
+        else:
+            start = n["ts"] or begin
+        if (not begin or start >= begin - 86400) and (not end or start <= end):
+            return start, begin, False
+    return begin, begin, end is None
+
+
 def key(name):
     return re.sub(r"[^a-z0-9]+", " ", name.lower()).strip()
 
@@ -60,7 +90,7 @@ def key(name):
 def main():
     os.makedirs(OUT, exist_ok=True)
     prev = load(os.path.join(PREV, "updates.json"), {})
-    items = {i["id"]: i for i in prev.get("items", [])}
+    items = {i["id"]: i for i in prev.get("items", []) + prev.get("upcoming", [])}
     health = None
 
     try:
@@ -82,9 +112,11 @@ def main():
                              "status": u.get("status")} for u in x.get("updates") or [] if u.get("text")),
                            key=lambda n: n["ts"] or 0)
             begin, end = ts(x.get("begin")), ts(x.get("end"))
+            begin, announced, scheduled = real_start(begin, end, notes)
             it = {"id": x["id"], "name": name, "service": x.get("service_name") or "Ranking",
                   "kind": kind_of(name, x.get("service_name")), "begin": begin, "end": end,
-                  "status": "done" if end else "ongoing", "severity": x.get("severity"),
+                  "status": "done" if end else "scheduled" if scheduled else "ongoing",
+                  "announced": announced, "severity": x.get("severity"),
                   "modified": ts(x.get("modified")), "notes": [n for n in notes if n["text"]][-12:],
                   "url": BASE + (x.get("uri") or f"incidents/{x['id']}"), "from": "status"}
             old = items.get(x["id"])
@@ -113,8 +145,11 @@ def main():
     for i in out:
         for k in [k for k, v in i.items() if v in (None, "", [])]:
             del i[k]
+    # Entries that have only been announced are kept apart: "items" is what has really started.
+    upcoming = [i for i in out if i.get("status") == "scheduled"]
+    out = [i for i in out if i.get("status") != "scheduled"]
     data = {"updated": NOW, "source": "Google Search Status Dashboard", "sourceUrl": BASE,
-            "ok": health is None, "items": out}
+            "ok": health is None, "items": out, "upcoming": upcoming}
     if health:
         data["error"] = health
         if prev.get("sourceOkAt"):
@@ -125,7 +160,8 @@ def main():
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     ongoing = [i["name"] for i in out if i.get("status") == "ongoing"]
     line = (f"Updates: {len(out)} on record, {len(live)} from the dashboard now, "
-            f"ongoing: {', '.join(ongoing) or 'none'}. {'Source error: ' + health if health else 'Source ok.'}\n")
+            f"ongoing: {', '.join(ongoing) or 'none'}, "
+            f"scheduled: {', '.join(i['name'] for i in upcoming) or 'none'}. {'Source error: ' + health if health else 'Source ok.'}\n")
     with open(os.path.join(OUT, "updates_report.md"), "w") as f:
         f.write(line)
     print(line)
